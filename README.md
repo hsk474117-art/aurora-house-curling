@@ -4,12 +4,24 @@
 [![rank](https://make.fun/badge/best-curling-game-20261228-2125/hsk474117-art/aurora-house-curling/rank.svg)](https://make.fun/bounty/best-curling-game-20261228-2125/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 [![reward](https://make.fun/badge/best-curling-game-20261228-2125/hsk474117-art/aurora-house-curling/reward.svg)](https://make.fun/bounty/best-curling-game-20261228-2125?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 
-Aurora House Curling — a complete offline top-down curling match against the computer: four ends, hammer, curl, sweeping and takeouts.
+Aurora House Curling — a complete offline top-down curling game: match vs AI, 2-player duels, the Aurora Cup tournament and trick-shot challenges, with hammer, curl, sweeping and takeouts under animated northern lights.
 
 A complete, original curling game that plays offline in a desktop browser
 from static files. You (teal) play a four-end match against the computer
 (coral) on a top-down sheet: draw into the house, curl around guards,
 knock out the shot stone, and sweep your stone home.
+
+## Modes
+
+- **Match vs AI** — four ends against Rookie, Club or Skip difficulty.
+- **2 Players** — teal vs coral on the same mouse, full hammer rules,
+  both sides can sweep their own stones.
+- **Aurora Cup 🏆** — a three-round tournament: beat Rookie in the
+  quarter-final, Club in the semi, and the Skip in the final.
+- **Trick Shots 🎯** — five set-piece challenges (Button Draw, Double
+  Takeout, Freeze, Around the Guard, Hammer Hero), scored out of 500.
+- **Achievements** — unlock Button Hunter, Wrecking Crew, Avalanche and
+  Aurora Champion as you play.
 
 ![Aiming at the house](screenshots/1-aiming.jpg)
 ![Sweeping a stone down the sheet](screenshots/2-sweeping.jpg)
