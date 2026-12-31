@@ -121,10 +121,18 @@
       <div class="mark" aria-hidden="true"></div>
       <div>
         <h1>AURORA <span>HOUSE</span> CURLING</h1>
-        <div class="tagline">Draw it. Curl it. Sweep it home. A complete top-down curling match against the computer.</div>
+        <div class="tagline">Draw it. Curl it. Sweep it home. Match vs AI, 2-player duels, the Aurora Cup and trick-shot challenges — all on one sheet of ice.</div>
       </div>
     </div>
     <div class="toolbar">
+      <label style="color:#b8cce0;font-size:13px;font-weight:700">Mode
+        <select id="mode" aria-label="Game mode">
+          <option value="match" selected>Match vs AI</option>
+          <option value="versus">2 Players</option>
+          <option value="cup">Aurora Cup 🏆</option>
+          <option value="trick">Trick Shots 🎯</option>
+        </select>
+      </label>
       <label style="color:#b8cce0;font-size:13px;font-weight:700">AI
         <select id="difficulty" aria-label="AI difficulty">
           <option value="rookie">Rookie</option>
@@ -195,6 +203,7 @@
 <dialog id="help">
   <h2>How to play</h2>
   <p>You and the computer alternate throwing six stones each per end. The team with the <b>hammer</b> throws last in the end.</p>
+  <p><b>Modes:</b> Match vs AI · <b>2 Players</b> (teal vs coral, same mouse) · <b>Aurora Cup</b> (beat Rookie, Club, then the Skip) · <b>Trick Shots</b> (five set-piece challenges scored out of 500). Touch works too: drag to aim and set power, release to throw, hold to sweep.</p>
   <ul>
     <li><b>Draw:</b> use medium power to stop in the house (the target rings).</li>
     <li><b>Takeout:</b> use high power to knock an opposing stone away.</li>
@@ -234,7 +243,7 @@ const els = {
   curl: $("curl"), curlOut: $("curlOut"), aimOut: $("aimOut"),
   throwBtn: $("throwBtn"), sweepBtn: $("sweepBtn"),
   banner: $("banner"), bannerTitle: $("bannerTitle"), bannerText: $("bannerText"), bannerBtn: $("bannerBtn"),
-  difficulty: $("difficulty"), soundBtn: $("soundBtn"), pauseBtn: $("pauseBtn")
+  difficulty: $("difficulty"), mode: $("mode"), soundBtn: $("soundBtn"), pauseBtn: $("pauseBtn")
 };
 
 let stones = [];
@@ -265,6 +274,34 @@ let demoFreeze = false;
 let audioCtx = null;
 let lastTime = performance.now();
 let shotClock = 0;
+let gameMode = "match";
+let cupStage = 0;
+let trickRound = 0;
+let trickScore = 0;
+let achievements = new Set();
+const CUP_STAGES = [
+  { level: "rookie", label: "Quarter-final vs Rookie" },
+  { level: "club", label: "Semi-final vs Club" },
+  { level: "skip", label: "FINAL vs the Skip" }
+];
+const TRICKS = [
+  { name: "Button Draw", brief: "Stop your stone closest to the button. Coral guards the front.", stones: [["ai", -86, -52], ["ai", -86, 54], ["ai", 58, 66]] },
+  { name: "Double Takeout", brief: "Knock BOTH coral stones out of the house.", stones: [["ai", -18, -34], ["ai", 24, 30], ["you", 96, -88]] },
+  { name: "Freeze to the Shot", brief: "Finish touching distance from the coral shot stone, closer to the button.", stones: [["ai", 0, 0], ["ai", -120, 92], ["you", 84, 78]] },
+  { name: "Around the Guard", brief: "Curl around the wall of guards and steal the button.", stones: [["ai", -132, -64], ["ai", -132, 0], ["ai", -132, 64], ["ai", 30, -20]] },
+  { name: "Hammer Hero", brief: "Last stone, down by two: score at least two to win the trick.", stones: [["ai", -26, -26], ["ai", 34, 22], ["you", -64, 58], ["you", 70, -64]] }
+];
+function teamName(team) {
+  if (gameMode === "versus") return team === "you" ? "TEAL" : "CORAL";
+  return TEAMS[team].name;
+}
+function humanTurn() { return gameMode === "versus" || gameMode === "trick" || currentTeam === "you"; }
+function award(id, label) {
+  if (achievements.has(id)) return;
+  achievements.add(id);
+  setStatus("🏅 Achievement unlocked: " + label);
+  tone(880, .25, "sine", .05, 220);
+}
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -304,12 +341,75 @@ function clack(strength) {
 }
 
 function resetMatch() {
+  gameMode = els.mode.value;
   scores = { you: 0, ai: 0 };
   endScores = [];
   endNumber = 1;
   hammer = "you";
   demoFreeze = false;
+  if (gameMode === "cup") {
+    els.difficulty.value = CUP_STAGES[cupStage].level;
+    setStatus("🏆 Aurora Cup — " + CUP_STAGES[cupStage].label);
+  }
+  if (gameMode === "trick") { trickRound = 0; trickScore = 0; startTrick(); return; }
   startEnd();
+  if (gameMode === "cup") setStatus("🏆 Aurora Cup — " + CUP_STAGES[cupStage].label + ". Your throw!");
+  if (gameMode === "versus") setStatus("2 Players — TEAL throws first. Pass the mouse between turns!");
+}
+function startTrick() {
+  const trick = TRICKS[trickRound];
+  stones = trick.stones.map(([team, dx, dy]) => {
+    const s = makeStone(team, HOUSE.x + dx, HOUSE.y + dy);
+    s.delivered = true;
+    return s;
+  });
+  brushTrail = []; stoneTrail = []; particles = [];
+  throwIndex = STONES_PER_TEAM * 2 - 1;
+  thrownCounts = { you: STONES_PER_TEAM - 1, ai: STONES_PER_TEAM };
+  currentTeam = "you";
+  activeStone = null;
+  paused = false;
+  els.banner.hidden = true;
+  aimAngle = 0;
+  aimPoint = { x: HOUSE.x, y: HOUSE.y };
+  els.power.value = 58;
+  els.curl.value = 18;
+  phase = "aim";
+  setStatus(`🎯 Trick ${trickRound + 1}/5 — ${trick.name}: ${trick.brief}`);
+  updateHud();
+}
+function finishTrick() {
+  const trick = TRICKS[trickRound];
+  const mine = stones.filter(s => s.active && s.team === "you");
+  const theirs = stones.filter(s => s.active && s.team === "ai");
+  const inHouse = s => dist(s, HOUSE) <= HOUSE.r + STONE_R * .35;
+  const myBest = mine.filter(inHouse).sort((a, b) => dist(a, HOUSE) - dist(b, HOUSE))[0];
+  const theirBest = theirs.filter(inHouse).sort((a, b) => dist(a, HOUSE) - dist(b, HOUSE))[0];
+  let points = 0, verdict = "";
+  if (trickRound === 1) {
+    const left = theirs.filter(inHouse).length;
+    points = left === 0 ? 100 : left === 1 ? 50 : 0;
+    verdict = left === 0 ? "Both coral stones gone — perfect double!" : `${left} coral stone(s) still in the house.`;
+  } else if (myBest && (!theirBest || dist(myBest, HOUSE) < dist(theirBest, HOUSE))) {
+    const d = dist(myBest, HOUSE);
+    points = d < 24 ? 100 : d < 60 ? 75 : 50;
+    verdict = `You hold shot stone, ${Math.round(d)}px from the button.`;
+    if (d < 24) award("button", "Button Hunter — stopped on the button");
+  } else {
+    verdict = myBest ? "In the house, but coral still holds shot." : "Your stone finished outside the house.";
+    points = myBest ? 20 : 0;
+  }
+  if (touchedThisShot && points >= 75) award("takeout", "Wrecking Crew — a heavy hit that scored");
+  trickScore += points;
+  phase = "endOver";
+  els.banner.hidden = false;
+  const last = trickRound >= TRICKS.length - 1;
+  els.bannerTitle.textContent = `${trick.name}: +${points} pts`;
+  els.bannerText.textContent = `${verdict} Trick total ${trickScore}/500.${last ? (trickScore >= 350 ? " 🏆 Trick-shot master!" : " Run it back and beat 350!") : ""}`;
+  els.bannerBtn.textContent = last ? "Play tricks again" : "Next trick";
+  tone(points >= 50 ? 659 : 330, .3, "sine", .05, 160);
+  setStatus(`Trick ${trickRound + 1} done — ${trickScore}/500 pts`);
+  updateHud();
 }
 function startEnd() {
   stones = [];
@@ -335,9 +435,10 @@ function beginTurn() {
   currentTeam = teamForThrow(throwIndex);
   activeStone = null;
   sweeping = false;
-  if (currentTeam === "you") {
+  if (humanTurn()) {
     phase = "aim";
-    setStatus(throwIndex === STONES_PER_TEAM * 2 - 1 ? "Last stone — the hammer throw" : "Your throw — aim for the house");
+    const who = gameMode === "versus" ? teamName(currentTeam) + " to throw" : "Your throw";
+    setStatus(throwIndex === STONES_PER_TEAM * 2 - 1 ? `Last stone — ${who.toLowerCase()}, the hammer throw` : `${who} — aim for the house`);
   } else {
     phase = "aiAim";
     aiTimer = 1.05;
@@ -353,7 +454,11 @@ function updateHud() {
   els.aiStones.textContent = `${stonesLeft("ai")} stone${stonesLeft("ai") === 1 ? "" : "s"} left`;
   els.youHammer.hidden = hammer !== "you";
   els.aiHammer.hidden = hammer !== "ai";
-  els.endLine.textContent = endNumber > TOTAL_ENDS ? `Extra end ${endNumber - TOTAL_ENDS}` : `End ${endNumber} of ${TOTAL_ENDS}`;
+  els.endLine.textContent = gameMode === "trick"
+    ? `🎯 Trick ${trickRound + 1} of 5 · ${trickScore} pts`
+    : gameMode === "cup"
+      ? `🏆 Aurora Cup · ${CUP_STAGES[cupStage].label} · End ${Math.min(endNumber, TOTAL_ENDS)} of ${TOTAL_ENDS}`
+      : endNumber > TOTAL_ENDS ? `Extra end ${endNumber - TOTAL_ENDS}` : `End ${endNumber} of ${TOTAL_ENDS}`;
   els.powerOut.textContent = els.power.value;
   els.powerFill.style.width = els.power.value + "%";
   const c = curl();
@@ -389,13 +494,13 @@ function launch(team, angle, shotPower, shotCurl) {
   phase = "moving";
   stoneTrail = [];
   tone(team === "you" ? 330 : 262, .16, "sine", .035, 90);
-  setStatus(team === "you" ? "Stone away — hold to sweep!" : "Computer stone sliding…");
+  setStatus(humanTurn() ? `${teamName(team)} stone away — hold to sweep!` : "Computer stone sliding…");
   updateHud();
 }
 function throwPlayer() {
   if (phase !== "aim" || paused) return;
   ensureAudio();
-  launch("you", aimAngle, power(), curl());
+  launch(currentTeam, aimAngle, power(), curl());
 }
 function planAiShot() {
   const level = els.difficulty.value;
@@ -442,7 +547,7 @@ function physics(dt) {
       const speed = Math.hypot(s.vx, s.vy);
       if (speed <= 0) continue;
       const isActive = s === activeStone;
-      const sweepingThis = isActive && sweeping && currentTeam === "you";
+      const sweepingThis = isActive && sweeping && humanTurn();
       let friction = 168;
       if (sweepingThis) friction *= .58;
       if (speed < 130) friction *= .82;
@@ -494,7 +599,7 @@ function physics(dt) {
   if (activeStone && activeStone.active) {
     stoneTrail.push({ x: activeStone.x, y: activeStone.y, life: 1 });
     if (stoneTrail.length > 90) stoneTrail.shift();
-    if (sweeping && currentTeam === "you" && Math.hypot(activeStone.vx, activeStone.vy) > 35) {
+    if (sweeping && humanTurn() && Math.hypot(activeStone.vx, activeStone.vy) > 35) {
       const speed = Math.hypot(activeStone.vx, activeStone.vy);
       const ux = activeStone.vx / speed, uy = activeStone.vy / speed;
       brushTrail.push({
@@ -525,7 +630,9 @@ function finishShot() {
   throwIndex++;
   activeStone = null;
   sweeping = false;
-  if (throwIndex >= STONES_PER_TEAM * 2) {
+  if (gameMode === "trick") {
+    finishTrick();
+  } else if (throwIndex >= STONES_PER_TEAM * 2) {
     finishEnd();
   } else {
     beginTurn();
@@ -557,9 +664,25 @@ function finishEnd() {
   els.banner.hidden = false;
   if (matchDone) {
     const won = scores.you > scores.ai;
-    els.bannerTitle.textContent = won ? "🏆 You win the match!" : "Computer wins the match";
-    els.bannerText.textContent = `Final score ${scores.you}–${scores.ai}. ${won ? "Beautiful weight, beautiful curl — the Aurora House is yours." : "So close. Read the ice, trust the sweep, and take the rematch."}`;
-    els.bannerBtn.textContent = "Play again";
+    if (won && gameMode !== "versus") award("champion", "Aurora Champion — won a full match");
+    if (scores.you >= 8) award("avalanche", "Avalanche — scored 8+ in a match");
+    if (gameMode === "versus") {
+      els.bannerTitle.textContent = `🏆 ${teamName(won ? "you" : "ai")} wins the duel!`;
+      els.bannerText.textContent = `Final score TEAL ${scores.you}–${scores.ai} CORAL. Shake hands and run it back.`;
+      els.bannerBtn.textContent = "Rematch";
+    } else if (gameMode === "cup" && won && cupStage >= CUP_STAGES.length - 1) {
+      els.bannerTitle.textContent = "🏆🏆 AURORA CUP CHAMPION!";
+      els.bannerText.textContent = `You beat Rookie, Club and the Skip. Final ${scores.you}–${scores.ai}. The northern lights are yours.`;
+      els.bannerBtn.textContent = "Defend the Cup";
+    } else if (gameMode === "cup" && won) {
+      els.bannerTitle.textContent = "🏆 Through to the next round!";
+      els.bannerText.textContent = `${CUP_STAGES[cupStage].label} won ${scores.you}–${scores.ai}. Next: ${CUP_STAGES[cupStage + 1].label}.`;
+      els.bannerBtn.textContent = "Next round";
+    } else {
+      els.bannerTitle.textContent = won ? "🏆 You win the match!" : "Computer wins the match";
+      els.bannerText.textContent = `Final score ${scores.you}–${scores.ai}. ${won ? "Beautiful weight, beautiful curl — the Aurora House is yours." : "So close. Read the ice, trust the sweep, and take the rematch."}`;
+      els.bannerBtn.textContent = gameMode === "cup" ? "Retry this round" : "Play again";
+    }
     tone(won ? 659 : 247, .35, "sine", .06, won ? 220 : -60);
   } else {
     els.bannerTitle.textContent = result.team ? `${TEAMS[result.team].name} score${result.team === "you" ? "" : "s"} ${result.points}` : "Blank end";
@@ -574,9 +697,17 @@ function finishEnd() {
 }
 els.bannerBtn.addEventListener("click", () => {
   ensureAudio();
-  if (phase === "matchOver") resetMatch();
-  else { endNumber++; startEnd(); }
+  if (gameMode === "trick") {
+    if (trickRound >= TRICKS.length - 1) { trickRound = 0; trickScore = 0; }
+    else trickRound++;
+    startTrick();
+  } else if (phase === "matchOver") {
+    if (gameMode === "cup" && scores.you > scores.ai && cupStage < CUP_STAGES.length - 1) cupStage++;
+    else if (gameMode === "cup" && scores.you > scores.ai) cupStage = 0;
+    resetMatch();
+  } else { endNumber++; startEnd(); }
 });
+els.mode.addEventListener("change", () => { cupStage = 0; resetMatch(); });
 
 function roundRect(x, y, w, h, r) {
   ctx.beginPath();
@@ -780,7 +911,7 @@ function drawSweepers() {
   if (speed < 20 && !demoFreeze) return;
   const ux = speed ? s.vx / speed : 1, uy = speed ? s.vy / speed : 0;
   const px = -uy, py = ux;
-  const active = sweeping && currentTeam === "you";
+  const active = sweeping && humanTurn();
   for (const side of [-1, 1]) {
     const x = s.x + ux * 52 + px * side * 54;
     const y = s.y + uy * 52 + py * side * 54;
@@ -831,11 +962,40 @@ function drawParticles(dt) {
   }
   ctx.globalAlpha = 1;
 }
+let auroraTime = 0;
+function drawAurora(dt) {
+  auroraTime += dt;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  const bands = [
+    ["rgba(45,212,191,.20)", 26, .00045, 0],
+    ["rgba(56,189,248,.16)", 44, .00032, 2.1],
+    ["rgba(167,139,250,.13)", 62, .00026, 4.2]
+  ];
+  for (const [color, amp, speed, off] of bands) {
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 28) {
+      const y = 34 + Math.sin(x * .004 + auroraTime * speed * 1000 + off) * amp * .45
+        + Math.sin(x * .011 - auroraTime * speed * 640 + off) * amp * .22;
+      x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, 0); ctx.lineTo(0, 0); ctx.closePath();
+    ctx.fillStyle = color; ctx.fill();
+  }
+  for (let i = 0; i < 70; i++) {
+    const sx = (i * 197.3) % W, sy = (i * 89.7) % 120;
+    const tw = .35 + .65 * Math.abs(Math.sin(auroraTime * 1.4 + i));
+    ctx.fillStyle = `rgba(255,255,255,${.5 * tw})`;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+  ctx.restore();
+}
 function draw(dt) {
   ctx.clearRect(0, 0, W, H);
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, "#102a46"); bg.addColorStop(1, "#08182e");
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  drawAurora(dt);
   drawIce();
   drawBrushTrail();
   drawStoneTrail();
@@ -1060,6 +1220,8 @@ function frame(now) {
 }
 
 const demo = Number(new URLSearchParams(location.search).get("demo") || 0);
+const urlMode = new URLSearchParams(location.search).get("mode");
+if (["match", "versus", "cup", "trick"].includes(urlMode)) els.mode.value = urlMode;
 if (demo >= 1 && demo <= 4) setupDemo(demo);
 else resetMatch();
 updateHud();
